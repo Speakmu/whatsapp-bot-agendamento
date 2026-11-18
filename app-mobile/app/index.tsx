@@ -395,11 +395,12 @@ interface SacolaProps {
   calcularTotal: () => string;
   verificarOuCadastrar: () => void;
   carregandoLogin: boolean;
+  setCarregandoLogin: (v: boolean) => void;
   insets: any;
   styles: any;
   usuarioId: string | undefined;
   setAbaAtiva: (aba: string) => void;
-  finalizarPedido: (dados: any) => void;
+  finalizarPedido: (dados: any) => Promise<void>;
   processarPagamentoAPI: (dados: any) => void;
   setModalCartaoVisivel: (v: boolean) => void;
   setModalVisivel: (v: boolean) => void;
@@ -596,7 +597,7 @@ const SecaoSacola = ({
   endereco, setEndereco, observacao = '', setObservacao, bairro, setBairro, bairrosEntrega = [], taxaEntrega = 0,
   metodoPagamento, setMetodoPagamento,
   tipoEntrega, setTipoEntrega,
-  calcularTotal, carregandoLogin, insets, styles, usuarioId,
+  calcularTotal, carregandoLogin, setCarregandoLogin, insets, styles, usuarioId,
   setAbaAtiva, finalizarPedido,
   processarPagamentoAPI,
   setModalCartaoVisivel,
@@ -960,11 +961,18 @@ const SecaoSacola = ({
                 } else if (metodoPagamento === 'pix') {
                   processarPagamentoPix();
                 } else {
+                  // Sem essa trava, um segundo toque antes do Firestore responder
+                  // (rede lenta, usuário impaciente) gravava um pedido duplicado —
+                  // cartão e PIX já ficavam protegidos por carregandoLogin, só esse
+                  // caminho (dinheiro/entrega) chamava finalizarPedido sem desabilitar
+                  // o botão enquanto processava.
+                  setCarregandoLogin(true);
                   finalizarPedido({ carrinho, usuarioId, nome, telefone, cpf, endereco, observacao, bairro, taxaEntrega, metodoPagamento, tipoEntrega, calcularTotal, setCarrinho, setAbaAtiva, setModalVisivel, setStatusPagamento, pontosResgatados,
                     descontoCupom: calcularDesconto ? calcularDesconto() : 0,
                     descontoPontos: calcularDescontoResgate ? calcularDescontoResgate() : 0,
                     cupomCodigo: cupomAplicado?.codigo || null,
-                    pontosACreditar });
+                    pontosACreditar })
+                    .finally(() => setCarregandoLogin(false));
                 }
               }}
             >
@@ -2938,6 +2946,7 @@ function AppCliente() {
                 calcularTotal={calcularTotal}
                 verificarOuCadastrar={verificarOuCadastrar}
                 carregandoLogin={carregandoLogin}
+                setCarregandoLogin={setCarregandoLogin}
                 insets={insets}
                 styles={styles}
                 usuarioId={usuarioId}
