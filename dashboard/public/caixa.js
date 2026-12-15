@@ -640,8 +640,46 @@ document.addEventListener('DOMContentLoaded', () => {
         return nome || "Balcão";
     }
 
+    function cpfValido(cpf) {
+        if (!/^\d{11}$/.test(cpf) || /^(\d)\1{10}$/.test(cpf)) return false;
+        const dv = (n) => {
+            let soma = 0;
+            for (let i = 0; i < n; i++) soma += Number(cpf[i]) * (n + 1 - i);
+            const r = (soma * 10) % 11;
+            return r === 10 ? 0 : r;
+        };
+        return dv(9) === Number(cpf[9]) && dv(10) === Number(cpf[10]);
+    }
+
+    // CPF na nota: sem ele a SEFAZ não aceita destinatário, então só o nome
+    // nunca saía na NFC-e. Mesma regra do nome: só vale com a caixinha marcada.
+    function cpfClienteAtual() {
+        if (!$('chk-identificar-cliente').checked) return null;
+        return $('cliente-cpf').value.replace(/\D/g, '') || null;
+    }
+
+    // CPF inválido derruba a NFC-e na SEFAZ — barra antes de gravar a venda
+    // (e antes de acionar a maquininha).
+    function cpfInvalidoBloqueia() {
+        const cpf = cpfClienteAtual();
+        if (cpf && !cpfValido(cpf)) {
+            alert('CPF inválido. Corrija ou apague o CPF para finalizar a venda.');
+            $('cliente-cpf').focus();
+            return true;
+        }
+        return false;
+    }
+
+    function limparCampoCliente() {
+        $('cliente-nome').value = "";
+        $('cliente-cpf').value = "";
+        $('chk-identificar-cliente').checked = false;
+        $('campo-cliente').classList.add('hidden');
+    }
+
     async function finalizarVenda() {
         if (!sessaoAtual || !carrinho.length) return;
+        if (cpfInvalidoBloqueia()) return;
         // Com a maquininha desativada, o Cartão segue o mesmo caminho manual de
         // Dinheiro/PIX abaixo: forma_pagamento continua "Cartão" (conta certo nos
         // relatórios), só não tenta acionar nenhum terminal físico.
@@ -667,6 +705,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pedido = {
             origem: "BALCAO",
             nome_cliente: nomeClienteAtual(),
+            cpf_cliente: cpfClienteAtual(),
             itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
             valor_total: total,
             forma_pagamento: formaPagamento,
@@ -712,9 +751,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         carrinho = [];
-        $('cliente-nome').value = "";
-        $('chk-identificar-cliente').checked = false;
-        $('campo-cliente').classList.add('hidden');
+        limparCampoCliente();
         $('chk-cozinha').checked = false;
         atualizarTipoCartaoVisivel();
         renderCarrinho();
@@ -858,6 +895,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pedido = {
             origem: "BALCAO",
             nome_cliente: nomeClienteAtual(),
+            cpf_cliente: cpfClienteAtual(),
             itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
             valor_total: total,
             forma_pagamento: formaPagamento,
@@ -880,9 +918,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Limpa o carrinho na hora — a venda já foi disparada na maquininha, o
         // caixa pode atender o próximo cliente enquanto espera a confirmação.
         carrinho = [];
-        $('cliente-nome').value = "";
-        $('chk-identificar-cliente').checked = false;
-        $('campo-cliente').classList.add('hidden');
+        limparCampoCliente();
         $('chk-cozinha').checked = false;
         renderCarrinho();
         flash(`💳 Aguardando confirmação da maquininha (${nomeProvedor}) • ${money(total)}`);
@@ -1055,9 +1091,7 @@ document.addEventListener('DOMContentLoaded', () => {
         carrinho = [];
         $('chk-dividir').checked = false;
         $('split-taxa').value = '0';
-        $('cliente-nome').value = '';
-        $('chk-identificar-cliente').checked = false;
-        $('campo-cliente').classList.add('hidden');
+        limparCampoCliente();
         $('chk-cozinha').checked = false;
         $('chk-dividir').disabled = false;
         $('chk-cozinha').disabled = false;
@@ -1089,6 +1123,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function registrarParte(idx) {
         if (!sessaoAtual || !dividir) return;
+        if (!contaAtiva && cpfInvalidoBloqueia()) return;
         const linha = linhas[idx];
         if (!linha) return;
         const forma = linha.forma;
@@ -1122,6 +1157,7 @@ document.addEventListener('DOMContentLoaded', () => {
             pedidoLocal = {
                 origem: 'BALCAO',
                 nome_cliente: nomeClienteAtual(),
+                cpf_cliente: cpfClienteAtual(),
                 itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
                 subtotal_itens: v.subtotal, taxa_servico: v.taxa, taxa_servico_pct: v.pct, valor_total: v.total, pessoas_total: pessoas,
                 forma_pagamento: 'Dividido', conta_dividida: true, conta_aberta: !quita,
