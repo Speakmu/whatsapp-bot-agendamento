@@ -651,19 +651,40 @@ document.addEventListener('DOMContentLoaded', () => {
         return dv(9) === Number(cpf[9]) && dv(10) === Number(cpf[10]);
     }
 
-    // CPF na nota: sem ele a SEFAZ não aceita destinatário, então só o nome
-    // nunca saía na NFC-e. Mesma regra do nome: só vale com a caixinha marcada.
-    function cpfClienteAtual() {
-        if (!$('chk-identificar-cliente').checked) return null;
-        return $('cliente-cpf').value.replace(/\D/g, '') || null;
+    function cnpjValido(cnpj) {
+        if (!/^\d{14}$/.test(cnpj) || /^(\d)\1{13}$/.test(cnpj)) return false;
+        const dv = (base) => {
+            const pesos = base.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+            const r = base.split('').reduce((s, d, i) => s + Number(d) * pesos[i], 0) % 11;
+            return r < 2 ? 0 : 11 - r;
+        };
+        const d1 = dv(cnpj.slice(0, 12));
+        return d1 === Number(cnpj[12]) && dv(cnpj.slice(0, 12) + d1) === Number(cnpj[13]);
     }
 
-    // CPF inválido derruba a NFC-e na SEFAZ — barra antes de gravar a venda
-    // (e antes de acionar a maquininha).
+    // CPF/CNPJ na nota: sem documento a SEFAZ não aceita destinatário, então
+    // só o nome nunca saía na NFC-e. Mesma regra do nome: só vale com a
+    // caixinha marcada. CNPJ vai em campo próprio (cnpj_cliente) pra não ser
+    // mandado como CPF por quem só conhece cpf_cliente.
+    function docClienteAtual() {
+        if (!$('chk-identificar-cliente').checked) return '';
+        return $('cliente-cpf').value.replace(/\D/g, '');
+    }
+
+    function docsClienteAtual() {
+        const doc = docClienteAtual();
+        return {
+            cpf_cliente: doc.length === 11 ? doc : null,
+            cnpj_cliente: doc.length === 14 ? doc : null,
+        };
+    }
+
+    // Documento inválido derruba a NFC-e na SEFAZ — barra antes de gravar a
+    // venda (e antes de acionar a maquininha).
     function cpfInvalidoBloqueia() {
-        const cpf = cpfClienteAtual();
-        if (cpf && !cpfValido(cpf)) {
-            alert('CPF inválido. Corrija ou apague o CPF para finalizar a venda.');
+        const doc = docClienteAtual();
+        if (doc && !cpfValido(doc) && !cnpjValido(doc)) {
+            alert('CPF/CNPJ inválido. Corrija ou apague o documento para finalizar a venda.');
             $('cliente-cpf').focus();
             return true;
         }
@@ -705,7 +726,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pedido = {
             origem: "BALCAO",
             nome_cliente: nomeClienteAtual(),
-            cpf_cliente: cpfClienteAtual(),
+            ...docsClienteAtual(),
             itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
             valor_total: total,
             forma_pagamento: formaPagamento,
@@ -895,7 +916,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const pedido = {
             origem: "BALCAO",
             nome_cliente: nomeClienteAtual(),
-            cpf_cliente: cpfClienteAtual(),
+            ...docsClienteAtual(),
             itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
             valor_total: total,
             forma_pagamento: formaPagamento,
@@ -1157,7 +1178,7 @@ document.addEventListener('DOMContentLoaded', () => {
             pedidoLocal = {
                 origem: 'BALCAO',
                 nome_cliente: nomeClienteAtual(),
-                cpf_cliente: cpfClienteAtual(),
+                ...docsClienteAtual(),
                 itens: carrinho.map(c => ({ id: c.id, nome_exibicao: c.nome, nome: c.nome, preco: c.preco, quantidade: c.qtd })),
                 subtotal_itens: v.subtotal, taxa_servico: v.taxa, taxa_servico_pct: v.pct, valor_total: v.total, pessoas_total: pessoas,
                 forma_pagamento: 'Dividido', conta_dividida: true, conta_aberta: !quita,

@@ -224,11 +224,14 @@
         // entrega do WhatsApp ser rejeitada por falta de CPF, o que é pior
         // que a imprecisão de reportar como presencial.
         const entregaComCpf = pedido.origem === 'APP' && pedido.tipo_entrega === 'ENTREGA';
-        // "Balcão" é o rótulo padrão do PDV quando ninguém foi identificado, não um nome.
-        const nomeCliente = pedido.nome_cliente && pedido.nome_cliente !== 'Balcão' ? pedido.nome_cliente : undefined;
-        // Sem CPF a SEFAZ não aceita destinatário, então o nome digitado em
+        // "Balcão" é o rótulo padrão do PDV quando ninguém foi identificado, não
+        // um nome; só dígitos é documento digitado no campo do nome, também não.
+        const nome = String(pedido.nome_cliente || '').trim();
+        const nomeCliente = nome && nome !== 'Balcão' && !/^[\d.\-\/\s]+$/.test(nome) ? nome : undefined;
+        const temDocumento = !!(pedido.cpf_cliente || pedido.cnpj_cliente);
+        // Sem CPF/CNPJ a SEFAZ não aceita destinatário, então o nome digitado em
         // "Identificar cliente" no PDV vai pras informações adicionais da nota.
-        const infAdic = !pedido.cpf_cliente && pedido.origem === 'BALCAO' && nomeCliente ? `Cliente: ${nomeCliente}` : undefined;
+        const infAdic = !temDocumento && pedido.origem === 'BALCAO' && nomeCliente ? `Cliente: ${nomeCliente}` : undefined;
         const payload = {
             ambiente: cfg.ambiente || 'homologacao',
             serie: cfg.serie || 1,
@@ -251,8 +254,8 @@
             ...(Array.isArray(pedido.pagamentos) && pedido.pagamentos.length && window.PagamentosPedido ? { pagamentos: PagamentosPedido.doPedido(pedido) } : {}),
             items: itensDoPedido(pedido, cfg),
             ...(infAdic ? { infAdic } : {}),
-            recipient: pedido.cpf_cliente ? {
-                cpf: pedido.cpf_cliente, xNome: nomeCliente,
+            recipient: temDocumento ? {
+                cpf: pedido.cpf_cliente || undefined, cnpj: pedido.cnpj_cliente || undefined, xNome: nomeCliente,
                 // Endereço de entrega — exigido pela SEFAZ em NFC-e "entrega a
                 // domicílio" (indPres=4). Cidade/UF/CEP usam os dados do emitente
                 // (delivery local, mesma cidade da loja) já que o pedido só guarda
