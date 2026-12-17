@@ -238,7 +238,7 @@ def test_rascunho_validacoes(ambiente):
     assert bot.rascunho_definir_pagamento(tel, "no pix", cfg)["chave_pix"] == "pix-teste@lileamar.com.br"
     assert bot.rascunho_definir_pagamento(tel, "cartão de crédito", cfg)["forma_pagamento"] == "CARTÃO"
     r = bot.rascunho_definir_entrega(tel, "ENTREGA", "Passos", None, cfg)
-    assert r["bairro"] is None and r["avisos"]
+    assert r["bairro"] == "Passos" and not r.get("avisos")      # sem conferência de bairro: fora da lista passa
     r = bot.rascunho_definir_entrega(tel, "ENTREGA", "são genaro", "Av. Brasil, 45", cfg)
     assert r["bairro"] == "San Genaro" and r["taxa_entrega"] == 5.0 and r["valor_total"] == 24.5
     assert bot.rascunho_fechar_pedido(tel, cfg, nome_identificado="Cadastro")["status"] == "precisa_confirmar"
@@ -611,7 +611,7 @@ def test_prompt_lista_bairros_atendidos(ambiente, monkeypatch):
         return _Resp(_Msg(content="ok"))
     monkeypatch.setattr(bot, "openai", types.SimpleNamespace(chat=types.SimpleNamespace(completions=types.SimpleNamespace(create=create))))
     _conversar("5535999000018", ["oi", "entregam no são genaro?"])
-    assert "BAIRROS ONDE ENTREGAMOS" in capturado["system"]
+    assert "BAIRROS CONHECIDOS" in capturado["system"]
     assert "San Genaro" in capturado["system"] and "Lagoinha" in capturado["system"]
 
 
@@ -750,46 +750,47 @@ def test_sim_depois_do_total_fecha_mesmo_sem_pergunta(ambiente, monkeypatch):
     assert len(_pedidos(ambiente, tel2)) == 0
 
 
-def test_bairro_desconhecido_cliente_confirma_perimetro(ambiente, monkeypatch):
-    """Bairro fora da lista: o bot pergunta se fica dentro da cidade (perímetro
-    urbano), sem chamar a equipe. 'sim' grava o bairro no pedido e o coloca na
-    lista SEPARADA de pendentes (a oficial só recebe quando o pedido é entregue).
-    Mesmo que a IA diga 'entregamos sim' antes da resposta, a pergunta é forçada."""
+def test_bairro_fora_da_lista_passa_sem_perguntar(ambiente, monkeypatch):
+    """A loja não confere bairro pelo bot: fora da lista passa direto, sem a
+    pergunta do perímetro urbano e sem chamar a equipe. O bairro vai pra lista
+    SEPARADA de pendentes (a oficial só recebe quando o pedido é entregue) e o
+    pedido sai marcado pra equipe conferir no painel."""
     cfg = bot.obter_config_bot()
-    roteiro = {"entregam na Alpinia?": (("verificar_bairro_entrega", {"bairro_cliente": "Alpinia"}), "Entregamos sim!"),
-               "sim": ["Ótimo! Entregamos aí."]}
+    roteiro = {"entregam na Alpinia?": (("verificar_bairro_entrega", {"bairro_cliente": "Alpinia"}), "Entregamos sim!")}
     monkeypatch.setattr(bot, "openai", _fake_openai_factory(roteiro))
     tel = "5535999000031"
     bot.rascunho_adicionar_item(tel, _codigo("esfirra de carne"), 1, cfg)
     bot.rascunho_definir_entrega(tel, "ENTREGA", None, None, cfg)
     resp = _conversar(tel, ["oi", "entregam na Alpinia?"])
-    assert "perímetro urbano" in resp[-1]
-    assert bot.obter_rascunho(tel)["bairro_pendente"] == "Alpinia"
-    atencao = ambiente.collection("historico_conversas").document(tel).get().to_dict() or {}
-    assert not atencao.get("precisa_atencao")
-    _conversar(tel, ["sim"])
+    assert "perímetro urbano" not in resp[-1]
     r = bot.obter_rascunho(tel)
     assert r["bairro"] == "Alpinia" and r["bairro_novo"] == "Alpinia" and not r["bairro_pendente"]
+    atencao = ambiente.collection("historico_conversas").document(tel).get().to_dict() or {}
+    assert not atencao.get("precisa_atencao")
     cfg2 = ambiente.collection("configuracoes").document("bot").get().to_dict()
     assert any(p["bairro"] == "Alpinia" for p in cfg2.get("bairros_pendentes_bot") or [])
     assert "Alpinia" not in (cfg2.get("bairros_entrega") or [])
+    bot.rascunho_definir_entrega(tel, "ENTREGA", None, "Rua A, 10", cfg)
+    bot.rascunho_definir_pagamento(tel, "dinheiro", cfg)
+    bot.rascunho_ver_resumo(tel, cfg)
+    assert bot.rascunho_fechar_pedido(tel, cfg)["status"] == "ok"
+    p = _pedidos(ambiente, tel)[0]
+    assert p["bairro"] == "Alpinia" and p["bairro_novo_pelo_bot"] is True
 
 
-def test_bairro_desconhecido_cliente_diz_outra_cidade(ambiente, monkeypatch):
+def test_ia_nao_recusa_entrega_por_bairro(ambiente, monkeypatch):
+    """Mesmo que a IA diga 'não entregamos', a recusa não vai pro cliente: o
+    bairro fica gravado e o pedido segue (a equipe confere e cancela se precisar)."""
     cfg = bot.obter_config_bot()
-    roteiro = {"entregam no Alpinia?": (("verificar_bairro_entrega", {"bairro_cliente": "Alpinia"}), "Vou ver."),
-               "não, é em Passos": ["Infelizmente não entregamos em Passos, só em São Sebastião do Paraíso. Pode retirar na loja!"]}
+    roteiro = {"entrega em Passos": (("definir_entrega", {"tipo": "ENTREGA", "bairro": "Passos"}),
+                                     "Infelizmente não entregamos em Passos, só em São Sebastião do Paraíso. Pode retirar na loja!")}
     monkeypatch.setattr(bot, "openai", _fake_openai_factory(roteiro))
     tel = "5535999000032"
     bot.rascunho_adicionar_item(tel, _codigo("esfirra de carne"), 1, cfg)
-    bot.rascunho_definir_entrega(tel, "ENTREGA", None, None, cfg)
-    resp = _conversar(tel, ["oi", "entregam no Alpinia?", "não, é em Passos"])
-    assert "perímetro urbano" in resp[1]
+    resp = _conversar(tel, ["oi", "entrega em Passos"])
+    assert "não entregamos" not in resp[-1].lower() and "perímetro urbano" not in resp[-1]
     r = bot.obter_rascunho(tel)
-    assert r["bairro"] is None and not r["bairro_pendente"]
-    assert "Passos" in resp[2]   # negativa legítima (o próprio cliente disse) não é trocada
-    cfg2 = ambiente.collection("configuracoes").document("bot").get().to_dict()
-    assert not cfg2.get("bairros_pendentes_bot")
+    assert r["bairro"] == "Passos" and r["bairro_novo"] == "Passos"
 
 
 def test_parece_nome_de_bairro():
@@ -911,14 +912,13 @@ def test_texto_exigindo_comprovante_antes_de_fechar_vira_resumo(ambiente, monkey
     assert "Posso fechar" in resp and "antes de prosseguirmos" not in resp
 
 
-def test_bairro_confirmado_nao_some_no_definir_entrega_seguinte(ambiente, monkeypatch):
-    """Caso Taíssa: confirmou o perímetro e o definir_entrega seguinte apagava o bairro."""
+def test_bairro_novo_nao_some_no_definir_entrega_seguinte(ambiente, monkeypatch):
+    """Caso Taíssa: o definir_entrega seguinte (com o endereço) apagava o bairro novo."""
     cfg = bot.obter_config_bot()
     tel = "553597260100"
     bot.rascunho_adicionar_item(tel, _codigo("esfirra de carne"), 1, cfg)
     bot.rascunho_definir_entrega(tel, "ENTREGA", "Alpinia", None, cfg)
-    assert bot.obter_rascunho(tel)["bairro_pendente"] == "Alpinia"
-    bot.confirmar_bairro_na_cidade(tel, True, cfg)
+    assert bot.obter_rascunho(tel)["bairro"] == "Alpinia"
     r = bot.rascunho_definir_entrega(tel, "ENTREGA", "Alpinia", "Rua A, 10", cfg)
     assert r["bairro"] == "Alpinia" and "bairro" not in r["falta_para_fechar"]
     # outro cliente, depois: o pendente vale como atendido
@@ -938,10 +938,14 @@ def test_nome_de_rua_nao_vira_bairro_pendente(ambiente):
 
 
 def test_cliente_diz_bairro_oficial_com_pendente_aberto(ambiente, monkeypatch):
+    # Rascunho aberto antes do fim da conferência de bairro (pergunta do perímetro pendente).
     cfg = bot.obter_config_bot()
     tel = "553597260103"
     bot.rascunho_adicionar_item(tel, _codigo("esfirra de carne"), 1, cfg)
-    bot.rascunho_definir_entrega(tel, "ENTREGA", "Alpinia", None, cfg)
+    bot.rascunho_definir_entrega(tel, "ENTREGA", None, None, cfg)
+    r = bot.obter_rascunho(tel)
+    r["bairro_pendente"] = "Alpinia"
+    bot._salvar_rascunho(tel, r, tocou=False)
     monkeypatch.setattr(bot, "openai", _fake_openai_factory({}))
     _conversar(tel, ["oi", "San Genaro! rua x 505 san genaro"])
     r = bot.obter_rascunho(tel)

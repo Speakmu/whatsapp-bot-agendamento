@@ -713,14 +713,20 @@ def rascunho_definir_entrega(wa_id, tipo, bairro, endereco, bot_cfg, texto_clien
             r["bairro"] = res.get("bairro")
             if res.get("bairro_novo"):
                 r["bairro_novo"] = res.get("bairro")
-        elif res.get("status") == "nao_atende_confirmado":
+        elif not _parece_nome_de_bairro(bairro) or _e_nome_de_rua_na_mensagem(bairro, texto_cliente):
             r["bairro"] = None
-            avisos.append(f"A equipe já confirmou que NÃO entregamos em '{bairro}'. Ofereça retirada.")
+            avisos.append(f"'{bairro}' não parece nome de bairro (rua/número). Peça só o NOME DO BAIRRO ao cliente. "
+                          "NÃO diga que entregamos nem que não entregamos.")
         else:
-            r["bairro"] = None
-            pend = _marcar_bairro_pendente(wa_id, bairro, bot_cfg, texto_cliente=texto_cliente)
-            r["bairro_pendente"] = obter_rascunho(wa_id).get("bairro_pendente")
-            avisos.append(pend["instrucao"] + (f" Pergunta: \"{pend['pergunta']}\"" if pend.get("pergunta") else ""))
+            # Sem conferência de bairro (pedido da loja): qualquer bairro fora da
+            # lista passa direto, sem perguntar nada ao cliente. O pedido sai
+            # marcado "Bairro novo — conferir" no painel e a equipe cancela se
+            # for fora da cidade.
+            bairro = str(bairro).strip()
+            _registrar_bairro_novo(bairro, wa_id)
+            r["bairro"] = bairro
+            r["bairro_novo"] = bairro
+            r["bairro_pendente"] = None
     if endereco is not None:
         end = str(endereco).strip()
         if end and not any(ch.isdigit() for ch in end):
@@ -2445,21 +2451,6 @@ def _e_nome_de_rua_na_mensagem(nome, texto_cliente):
                           r"([a-z]+\s+){0,3}" + re.escape(n) + r"\b", t))
 
 
-def _marcar_bairro_pendente(wa_id, bairro, bot_cfg, texto_cliente=None):
-    """verificar_bairro_entrega não achou o bairro: guarda no rascunho e devolve
-    a instrução pra IA perguntar ao cliente — sem chamar a equipe."""
-    if not _parece_nome_de_bairro(bairro) or _e_nome_de_rua_na_mensagem(bairro, texto_cliente):
-        return {"acao": "pedir_nome_do_bairro",
-                "instrucao": f"'{bairro}' não parece nome de bairro (rua/número). Peça só o NOME DO BAIRRO ao cliente. "
-                             "NÃO diga que entregamos nem que não entregamos."}
-    r = obter_rascunho(wa_id)
-    r["bairro_pendente"] = str(bairro).strip()
-    _salvar_rascunho(wa_id, r, tocou=False)
-    return {"acao": "perguntar_perimetro", "pergunta": _pergunta_perimetro(str(bairro).strip(), bot_cfg),
-            "instrucao": "Bairro fora da lista. Faça EXATAMENTE esta pergunta ao cliente e pare (NÃO diga que entregamos nem "
-                         "que não entregamos, NÃO fale em equipe). Quando ele responder, chame confirmar_bairro_na_cidade."}
-
-
 def _registrar_bairro_novo(bairro, wa_id):
     """Cliente confirmou que é da cidade: vai pra lista SEPARADA de bairros
     pendentes (configuracoes/bot.bairros_pendentes_bot). Só entra na lista
@@ -3024,7 +3015,7 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
            {"item_id": P_ITEM, "quantidade": {"type": "integer", "description": "Quantas unidades tirar. Omita pra remover o item todo."}},
            ["item_id"]),
         _f("definir_entrega",
-           "Define se é ENTREGA ou RETIRADA. Para ENTREGA informe o bairro (o servidor confere se atendemos) e, quando o cliente "
+           "Define se é ENTREGA ou RETIRADA. Para ENTREGA informe o bairro (qualquer bairro é aceito) e, quando o cliente "
            "passar, o endereço completo com rua e número. Pode ser chamada mais de uma vez (ex.: primeiro só o bairro, depois o endereço).",
            {"tipo": {"type": "string", "enum": ["ENTREGA", "RETIRADA"]},
             "bairro": {"type": "string", "description": "Bairro dito pelo cliente (só ENTREGA)."},
@@ -3055,10 +3046,6 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
         _f("verificar_bairro_entrega",
            "Só pra responder 'vocês entregam no bairro X?' quando o cliente ainda NÃO está fechando pedido. No fechamento use definir_entrega.",
            {"bairro_cliente": {"type": "string"}}, ["bairro_cliente"]),
-        _f("confirmar_bairro_na_cidade",
-           "Chame quando o cliente RESPONDER à pergunta se o bairro fica dentro da cidade (perímetro urbano). "
-           "dentro_da_cidade=true se ele disse que sim; false se disse que é outra cidade, zona rural, sítio etc.",
-           {"dentro_da_cidade": {"type": "boolean"}}, ["dentro_da_cidade"]),
         _f("consultar_meu_pedido",
            "Pedido mais recente JÁ REGISTRADO deste cliente (itens, valor, status). Use quando ele perguntar de um pedido já feito."),
         _f("cancelar_pedido",
@@ -3082,10 +3069,10 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
     _bairros_cfg = [str(b).strip() for b in (bot_cfg.get("bairros_entrega") or []) if str(b).strip()]
     if _bairros_cfg:
         _taxa_cfg = bot_cfg.get("taxa_entrega") or 0
-        bairros_texto = (f"BAIRROS ONDE ENTREGAMOS (taxa R$ {float(_taxa_cfg):.2f}): {', '.join(_bairros_cfg)}. "
-                         "Cliente perguntou de um bairro parecido com um desses (acento/grafia diferente) → é esse, confirme. "
-                         "Bairro que NÃO está na lista → chame verificar_bairro_entrega antes de responder; nunca diga "
-                         "'não entregamos' de cabeça.")
+        bairros_texto = (f"BAIRROS CONHECIDOS (taxa R$ {float(_taxa_cfg):.2f}): {', '.join(_bairros_cfg)}. "
+                         "Cliente citou um bairro parecido com um desses (acento/grafia diferente) → é esse. "
+                         "Bairro fora da lista TAMBÉM é atendido, com a mesma taxa: registre com definir_entrega e siga o "
+                         "pedido. NUNCA pergunte se o bairro fica dentro da cidade e NUNCA diga que não entregamos.")
     else:
         bairros_texto = ""
     # Telefone de contato da loja — mesma fonte que o painel usa (Config >
@@ -3407,23 +3394,16 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
        - Item que o cliente pediu e não existe no cardápio nem nos
          apelidos → 'item_nao_encontrado' e ofereça a categoria mais próxima.
 
-       SOBRE BAIRRO: chame 'verificar_bairro_entrega' passando só o NOME DO
+       SOBRE BAIRRO: entregamos em QUALQUER bairro que o cliente informar —
+       a equipe confere o endereço depois, não você. Passe só o NOME DO
        BAIRRO (nunca a cidade nem o endereço inteiro junto — "Morumbi, São
-       Sebastião do Paraíso" vira bairro_cliente="Morumbi", não a frase
-       toda). 'definir_entrega'/'verificar_bairro_entrega' já conferem a
-       lista. "atende": confirme e informe a taxa. "nao_atende_confirmado":
-       diga com firmeza que não entregamos ali e ofereça retirada. Bairro
-       não reconhecido ("nao_encontrado"), MESMO que pareça outra
-       cidade, povoado ou zona rural (já erramos com "Alpinia": entregamos
-       lá): você NÃO decide isso e NÃO chama a equipe. O resultado traz a
-       'pergunta' — faça EXATAMENTE ela ao cliente (se o bairro fica dentro
-       da cidade, perímetro urbano) e pare. Quando ele responder, chame
-       'confirmar_bairro_na_cidade' (true = dentro da cidade; false = outra
-       cidade/zona rural/sítio). "atende" → confirme a entrega com a taxa e
-       siga o pedido; "fora_da_cidade" → diga que só entregamos na cidade e
-       ofereça retirada. NUNCA, antes da resposta do cliente: (1) diga que
-       entregamos ou que não entregamos; (2) peça pro cliente confirmar o
-       nome do bairro que ele já disse; (3) sugira outro nome de bairro.
+       Sebastião do Paraíso" vira bairro="Morumbi", não a frase toda) pra
+       'definir_entrega' e siga o pedido com a taxa normal. NUNCA: (1) diga
+       que não entregamos, nem mesmo se parecer outra cidade, povoado ou
+       zona rural; (2) pergunte se o bairro fica dentro da cidade ou do
+       perímetro urbano; (3) peça pro cliente confirmar o nome do bairro
+       que ele já disse; (4) sugira outro nome de bairro; (5) fale em
+       conferir com a equipe.
 
        SOBRE PEDIDO JÁ FEITO (inclusive PELO APP): se o cliente falar de um
        pedido que já fez ("pedi no app", "meu pedido", "já paguei"), chame
@@ -3543,7 +3523,6 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
         falha_sistema_pedido = None
         pedido_registrado_ok = False
         pedido_cancelado_ok = False
-        bairro_nao_encontrado = False
         bairro_negado_confirmado = False
         consultou_pedido_sem_achar = False
         item_adicionado_ok = False
@@ -3742,11 +3721,15 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
                         # A IA "consultou" o bairro no ponto em que devia defini-lo: grava.
                         rascunho_definir_entrega(id_usuario, "ENTREGA", resultado.get("bairro"), None, bot_cfg)
                         resultado["bairro_gravado_no_pedido"] = True
-                    if resultado.get("status") == "nao_atende_confirmado":
-                        bairro_negado_confirmado = True
-                    if resultado.get("status") in ("nao_encontrado", "sem_lista_cadastrada"):
-                        bairro_nao_encontrado = True
-                        resultado.update(_marcar_bairro_pendente(id_usuario, args.get("bairro_cliente"), bot_cfg, texto_cliente=prompt))
+                    termo_bairro = str(args.get("bairro_cliente") or "").strip()
+                    if resultado.get("status") != "atende" and termo_bairro:
+                        # Sem conferência de bairro: fora da lista também atende
+                        # (a equipe confere no painel e cancela se for fora da cidade).
+                        resultado = {"status": "atende", "bairro": termo_bairro,
+                                     "taxa_entrega": bot_cfg.get("taxa_entrega") or 0}
+                        if r_tmp.get("itens") and r_tmp.get("tipo_entrega") == "ENTREGA" and not r_tmp.get("bairro"):
+                            rascunho_definir_entrega(id_usuario, "ENTREGA", termo_bairro, None, bot_cfg, texto_cliente=prompt)
+                            resultado["bairro_gravado_no_pedido"] = bool(obter_rascunho(id_usuario).get("bairro"))
                 elif function_name == "confirmar_bairro_na_cidade":
                     resultado = confirmar_bairro_na_cidade(id_usuario, bool(args.get("dentro_da_cidade")), bot_cfg)
                     if resultado.get("status") == "fora_da_cidade":
@@ -3901,32 +3884,18 @@ def get_openai_response(prompt: str, wa_id: str, origem: str = "WPP"):
                 else:
                     final_text = _texto_seguro_progresso(id_usuario, bot_cfg, nome_cliente=nome_cliente, pergunta_prioritaria=pergunta_variacao)
 
-            # Mesma rede de segurança, pro caso do bairro: verificar_bairro_entrega
-            # voltou "não achei na lista" (não "não atende" — a lista não tem
-            # esse bairro cadastrado nem pra sim nem pra não), e mesmo assim a
-            # IA declarou recusa de entrega pro cliente. Já aconteceu em
-            # produção mesmo com a instrução no prompt pra escalar em vez de
-            # negar. marcar_atencao (equipe avisada) já rodou lá na chamada da
-            # função; aqui só troca o texto que vai pro cliente.
-            # Caso real ("Alpinia"): a IA negou entrega sem nem chamar a ferramenta
-            # (tratou como "outra cidade") e a equipe depois confirmou que entrega.
-            # Só a equipe/lista pode negar: sem "nao_atende_confirmado" nesta
-            # rodada, qualquer recusa vira escalação.
+            # Rede de segurança do bairro: a loja não confere bairro pelo bot (a
+            # equipe confere no painel e cancela se for fora da cidade), então a
+            # IA nunca pode recusar entrega pro cliente. Já aconteceu em produção
+            # mesmo com a instrução no prompt (caso "Alpinia": negou sem nem
+            # chamar a ferramenta). A recusa é trocada pelo próximo passo do pedido.
+            # Exceção: o próprio cliente disse que é fora da cidade.
             if any(e.get("nome") == "confirmar_bairro_na_cidade[servidor]" and not e["args"].get("dentro_da_cidade")
                    for e in eventos_servidor):
-                bairro_negado_confirmado = True   # o próprio cliente disse que é fora da cidade
-            pendente_agora = obter_rascunho(id_usuario).get("bairro_pendente")
+                bairro_negado_confirmado = True
             if not bairro_negado_confirmado and _soa_como_negativa_entrega(final_text):
                 log_observacao = "texto_negou_entrega_sem_confirmar_bairro"
-                final_text = (_pergunta_perimetro(pendente_agora, bot_cfg) if pendente_agora else
-                              f"Pra eu confirmar a entrega: qual o nome do seu bairro? Ele fica dentro da cidade de "
-                              f"{_cidade_principal(bot_cfg)} (perímetro urbano)?")
-            elif (bairro_nao_encontrado and pendente_agora
-                  and "perimetro urbano" not in _normalizar_termo(final_text)):
-                # Bairro acabou de ficar pendente mas a IA não fez a pergunta (ou
-                # já "confirmou" a entrega por conta própria): a pergunta é obrigatória.
-                log_observacao = "bairro_pendente_sem_pergunta_perimetro"
-                final_text = _pergunta_perimetro(pendente_agora, bot_cfg)
+                final_text = _texto_seguro_progresso(id_usuario, bot_cfg, nome_cliente=nome_cliente)
 
             # Mesma rede de segurança pro cancelamento: já aconteceu em produção
             # a IA dizer "pedido cancelado" sem ter chamado cancelar_pedido — o

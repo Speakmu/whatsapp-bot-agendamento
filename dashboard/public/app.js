@@ -1311,7 +1311,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const enderecoLinha = ehRetirada
             ? ''
-            : `<div class="order-endereco">📍 ${pedido.bairro ? `<strong>${pedido.bairro}</strong> — ` : ''}${pedido.endereco || '-'}${pedido.bairro_novo_pelo_bot && !pedido.bairro_promovido ? ' <span class="badge-bairro-novo" title="Bairro fora da lista: o cliente confirmou que é dentro da cidade. Confira o endereço; ao concluir a entrega o bairro entra na lista oficial.">⚠️ Bairro novo — conferir</span>' : ''}</div>`;
+            : `<div class="order-endereco">📍 ${pedido.bairro ? `<strong>${pedido.bairro}</strong> — ` : ''}${pedido.endereco || '-'}${pedido.bairro_novo_pelo_bot && !pedido.bairro_promovido ? ' <span class="badge-bairro-novo" title="Bairro fora da lista de entrega: o bot não confere bairro. Confira se o endereço é dentro da cidade e cancele se não for; ao concluir a entrega o bairro entra na lista oficial.">⚠️ Bairro novo — conferir</span>' : ''}</div>`;
 
         const obsLinha = pedido.observacao
             ? `<div class="order-obs">📝 <strong>Obs:</strong> ${escapeHtmlPedido(pedido.observacao)}</div>`

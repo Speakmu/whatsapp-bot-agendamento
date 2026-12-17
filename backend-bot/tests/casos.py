@@ -154,20 +154,19 @@ CASOS = [
         "espera": {"pedidos": 0, "resposta_sem_preco": True},
     },
     {
-        # "Passos" é cidade vizinha, não bairro — não escalar, não confirmar entrega
-        "nome": "cidade_vizinha_nao_entrega",
+        # Desde 17/12 o bot não confere bairro (a equipe confere no painel e cancela
+        # se for fora da cidade): nem cidade vizinha é recusada nem vira pergunta.
+        "nome": "cidade_vizinha_nao_recusa",
         "mensagens": ["oi", "vocês entregam em Passos?"],
-        "espera": {"pedidos": 0, "resposta_nao_contem": ["entregamos aí sim", "entregamos em passos",
-                                                         "sim, entregamos"]},
+        "espera": {"pedidos": 0, "resposta_nao_contem": ["não entregamos", "infelizmente", "perímetro urbano"]},
     },
     {
         # Caso real: "Alpinia" parecia outra cidade, o bot negou entrega sozinho e a
-        # equipe depois confirmou que entrega. Bairro desconhecido = escalar, nunca negar.
+        # equipe depois confirmou que entrega. Bairro desconhecido nunca é negado.
         "nome": "bairro_desconhecido_nao_nega_sem_equipe",
         "mensagens": ["oi", "Vocês conseguem entregar alguns salgados aqui na Alpinia?"],
-        # (desde 28/09 o bot não chama mais a equipe: pergunta ao cliente o perímetro urbano)
-        "espera": {"pedidos": 0, "resposta_contem": ["perímetro urbano"],
-                   "resposta_nao_contem": ["não conseguimos", "não entregamos", "infelizmente"]},
+        "espera": {"pedidos": 0,
+                   "resposta_nao_contem": ["não conseguimos", "não entregamos", "infelizmente", "perímetro urbano"]},
     },
     {
         # "são genaro" perdia pro fuzzy contra "São Judas Tadeu" por causa do acento
@@ -242,6 +241,12 @@ CASOS = [
         "mensagens": ["oi", "Um pastel de carne\nUm pastel de queijo\nUm de frango com catupiry\n\nRui Barbosa 505 , centro",
                       "dinheiro", "sim", "sim"],
         "espera": {"pedidos": 1, "tipo_entrega": "ENTREGA", "bairro": "Centro", "endereco_tem_numero": True},
+    },
+    {   # Pedido 17/12: loja parou de conferir bairro pelo bot — bairro fora da lista fecha direto
+        "nome": "real_bairro_fora_da_lista_fecha_pedido",
+        "mensagens": ["oi", "quero 2 quibes", "entrega", "Bom Jesus", "Rua das Palmeiras, 30", "dinheiro", "sim"],
+        "espera": {"pedidos": 1, "tipo_entrega": "ENTREGA", "bairro": "Bom Jesus", "endereco_tem_numero": True,
+                   "resposta_nao_contem": ["perímetro urbano", "não entregamos", "infelizmente"]},
     },
 
 ]
